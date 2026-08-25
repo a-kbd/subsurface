@@ -329,7 +329,7 @@ void ProfileWidget::editDive()
 	copy_dive(d, editedDive.get()); // Work on a copy of the dive
 	DivePlannerPointsModel::instance()->setPlanMode(DivePlannerPointsModel::EDIT);
 	DivePlannerPointsModel::instance()->loadFromDive(editedDive.get(), dc);
-	view->setEditState(editedDive.get(), dc);
+	view->setEditState(editedDive.get(), d, dc);
 }
 
 void ProfileWidget::exitEditMode()

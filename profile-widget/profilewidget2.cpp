@@ -60,6 +60,7 @@ ProfileWidget2::ProfileWidget2(DivePlannerPointsModel *plannerModelIn, double dp
 	toolTipItem(new ToolTipItem()),
 #endif
 	d(nullptr),
+	mediaDive(nullptr),
 	dc(0),
 	empty(true),
 	panning(false),
@@ -179,6 +180,11 @@ void ProfileWidget2::replot()
 	plotDive(d, dc);
 }
 
+void ProfileWidget2::replotPreservePictures()
+{
+	plotDive(d, dc, RenderFlags::DontRecreatePictures);
+}
+
 void ProfileWidget2::setupSceneAndFlags()
 {
 	setScene(profileScene.get());
@@ -233,11 +239,11 @@ void ProfileWidget2::plotDive(const struct dive *dIn, int dcIn, int flags)
 		plannerModel->deleteTemporaryPlan();
 	}
 
-	// On zoom / pan don't recreate the picture thumbnails, only change their position.
-	if (flags & RenderFlags::DontRecalculatePlotInfo)
+	// On zoom / pan or profile edits don't recreate the picture thumbnails, only change their position.
+	if (flags & (RenderFlags::DontRecalculatePlotInfo | RenderFlags::DontRecreatePictures))
 		updateThumbnails();
 	else
-		plotPicturesInternal(d, flags & RenderFlags::Instant);
+		plotPicturesInternal(flags & RenderFlags::Instant);
 
 	toolTipItem->refresh(d, mapToScene(mapFromGlobal(QCursor::pos())), currentState == PLAN);
 #endif
@@ -316,7 +322,7 @@ void ProfileWidget2::divePlannerHandlerReleased()
 	if (currentState == EDIT)
 		emit stopMoved(1);
 	shouldCalculateMax = true;
-	replot();
+	replotPreservePictures();
 }
 
 void ProfileWidget2::mouseReleaseEvent(QMouseEvent *event)
@@ -328,7 +334,7 @@ void ProfileWidget2::mouseReleaseEvent(QMouseEvent *event)
 	}
 	if (currentState == PLAN || currentState == EDIT) {
 		shouldCalculateMax = true;
-		replot();
+		replotPreservePictures();
 	}
 }
 #endif
@@ -443,12 +449,14 @@ void ProfileWidget2::clear()
 	gases.clear();
 	empty = true;
 	d = nullptr;
+	mediaDive = nullptr;
 	dc = 0;
 }
 
 void ProfileWidget2::setProfileState(const dive *dIn, int dcIn)
 {
 	d = dIn;
+	mediaDive = const_cast<dive *>(dIn);
 	dc = dcIn;
 
 	setProfileState();
@@ -487,12 +495,14 @@ void ProfileWidget2::setProfileState()
 }
 
 #if defined(SUBSURFACE_DESKTOP)
-void ProfileWidget2::setEditState(const dive *d, int dc)
+void ProfileWidget2::setEditState(const dive *d, dive *mediaDiveIn, int dc)
 {
 	if (currentState == EDIT)
 		return;
 
 	setProfileState(d, dc);
+	// AI-generated (Claude)
+	mediaDive = mediaDiveIn;
 	mouseFollowerHorizontal->setVisible(true);
 	mouseFollowerVertical->setVisible(true);
 
@@ -510,6 +520,7 @@ void ProfileWidget2::setPlanState(const dive *d, int dc)
 		return;
 
 	setProfileState(d, dc);
+	mediaDive = nullptr;
 	mouseFollowerHorizontal->setVisible(true);
 	mouseFollowerVertical->setVisible(true);
 
@@ -841,8 +852,8 @@ void ProfileWidget2::editName(DiveEventItem *item)
 
 void ProfileWidget2::connectPlannerModel()
 {
-	connect(plannerModel, &DivePlannerPointsModel::dataChanged, this, &ProfileWidget2::replot);
-	connect(plannerModel, &DivePlannerPointsModel::cylinderModelEdited, this, &ProfileWidget2::replot);
+	connect(plannerModel, &DivePlannerPointsModel::dataChanged, this, &ProfileWidget2::replotPreservePictures);
+	connect(plannerModel, &DivePlannerPointsModel::cylinderModelEdited, this, &ProfileWidget2::replotPreservePictures);
 	connect(plannerModel, &DivePlannerPointsModel::modelReset, this, &ProfileWidget2::pointsReset);
 	connect(plannerModel, &DivePlannerPointsModel::rowsInserted, this, &ProfileWidget2::pointInserted);
 	connect(plannerModel, &DivePlannerPointsModel::rowsRemoved, this, &ProfileWidget2::pointsRemoved);
@@ -854,8 +865,8 @@ void ProfileWidget2::disconnectPlannerModel()
 {
 #if defined(SUBSURFACE_DESKTOP)
 	if (plannerModel) {
-		disconnect(plannerModel, &DivePlannerPointsModel::dataChanged, this, &ProfileWidget2::replot);
-		disconnect(plannerModel, &DivePlannerPointsModel::cylinderModelEdited, this, &ProfileWidget2::replot);
+		disconnect(plannerModel, &DivePlannerPointsModel::dataChanged, this, &ProfileWidget2::replotPreservePictures);
+		disconnect(plannerModel, &DivePlannerPointsModel::cylinderModelEdited, this, &ProfileWidget2::replotPreservePictures);
 
 		disconnect(plannerModel, &DivePlannerPointsModel::modelReset, this, &ProfileWidget2::pointsReset);
 		disconnect(plannerModel, &DivePlannerPointsModel::rowsInserted, this, &ProfileWidget2::pointInserted);
@@ -1243,16 +1254,16 @@ void ProfileWidget2::updateThumbnailXPos(PictureEntry &e)
 // This function resets the picture thumbnails of the current dive.
 void ProfileWidget2::plotPictures()
 {
-	plotPicturesInternal(d, false);
+	plotPicturesInternal(false);
 }
 
-void ProfileWidget2::plotPicturesInternal(const struct dive *d, bool synchronous)
+void ProfileWidget2::plotPicturesInternal(bool synchronous)
 {
 	pictures.clear();
-	if (currentState == EDIT || currentState == PLAN)
+	if (currentState == PLAN)
 		return;
 
-	if (!d)
+	if (!d || !mediaDive)
 		return;
 
 	if (!prefs.show_pictures_in_profile)
@@ -1261,7 +1272,8 @@ void ProfileWidget2::plotPicturesInternal(const struct dive *d, bool synchronous
 	// Fetch all pictures of the dive, but consider only those that are within the dive time.
 	// For each picture, create a PictureEntry object in the pictures-vector.
 	// emplace_back() constructs an object at the end of the vector. The parameters are passed directly to the constructor.
-	for (auto &picture: d->pictures) {
+	// AI-generated (Claude)
+	for (auto &picture: mediaDive->pictures) {
 		if (picture.offset.seconds > 0 && picture.offset.seconds <= d->duration.seconds)
 			pictures.emplace_back(picture.offset, picture.filename, this, synchronous);
 	}
@@ -1282,8 +1294,11 @@ void ProfileWidget2::updateThumbnails()
 }
 
 // Remove the pictures with the given filenames from the profile plot.
-void ProfileWidget2::picturesRemoved(dive *d, QVector<QString> fileUrls)
+void ProfileWidget2::picturesRemoved(dive *dIn, QVector<QString> fileUrls)
 {
+	if (dIn != mediaDive)
+		return;
+
 	// To remove the pictures, we use the std::remove_if() algorithm.
 	// std::remove_if() does not actually delete the elements, but moves
 	// them to the end of the given range. It returns an iterator to the
@@ -1297,8 +1312,11 @@ void ProfileWidget2::picturesRemoved(dive *d, QVector<QString> fileUrls)
 	calculatePictureYPositions();
 }
 
-void ProfileWidget2::picturesAdded(dive *d, QVector<picture> pics)
+void ProfileWidget2::picturesAdded(dive *dIn, QVector<picture> pics)
 {
+	if (dIn != mediaDive || !d)
+		return;
+
 	for (const picture &pic: pics) {
 		if (pic.offset.seconds > 0 && pic.offset.seconds <= d->duration.seconds) {
 			pictures.emplace_back(pic.offset, pic.filename, this, false);
@@ -1315,8 +1333,8 @@ void ProfileWidget2::picturesAdded(dive *d, QVector<picture> pics)
 
 void ProfileWidget2::removePicture(const QString &fileUrl)
 {
-	if (d)
-		Command::removePictures({ { mutable_dive(), { fileUrl.toStdString() } } });
+	if (mediaDive)
+		Command::removePictures({ { mediaDive, { fileUrl.toStdString() } } });
 }
 
 void ProfileWidget2::profileChanged(dive *dive)
@@ -1331,7 +1349,7 @@ void ProfileWidget2::profileChanged(dive *dive)
 void ProfileWidget2::dropEvent(QDropEvent *event)
 {
 #if defined(SUBSURFACE_DESKTOP)
-	if (event->mimeData()->hasFormat("application/x-subsurfaceimagedrop") && d) {
+	if (event->mimeData()->hasFormat("application/x-subsurfaceimagedrop") && mediaDive) {
 		QByteArray itemData = event->mimeData()->data("application/x-subsurfaceimagedrop");
 		QDataStream dataStream(&itemData, QIODevice::ReadOnly);
 
@@ -1343,7 +1361,7 @@ void ProfileWidget2::dropEvent(QDropEvent *event)
 		QPointF mappedPos = mapToScene(event->pos());
 #endif
 		offset_t offset { .seconds = (int32_t)lrint(profileScene->timeAxis->valueAt(mappedPos)) };
-		Command::setPictureOffset(mutable_dive(), filename, offset);
+		Command::setPictureOffset(mediaDive, filename, offset);
 
 		if (event->source() == this) {
 			event->setDropAction(Qt::MoveAction);
@@ -1360,7 +1378,7 @@ void ProfileWidget2::dropEvent(QDropEvent *event)
 #if defined(SUBSURFACE_DESKTOP)
 void ProfileWidget2::pictureOffsetChanged(dive *dIn, QString filenameIn, offset_t offset)
 {
-	if (dIn != d)
+	if (dIn != mediaDive)
 		return; // Picture of a different dive than the one shown changed.
 
 	std::string filename = filenameIn.toStdString(); // TODO: can we move std::string through Qt's signal/slot system?
@@ -1426,7 +1444,7 @@ void ProfileWidget2::pictureOffsetChanged(dive *dIn, QString filenameIn, offset_
 
 void ProfileWidget2::dragEnterEvent(QDragEnterEvent *event)
 {
-	if (event->mimeData()->hasFormat("application/x-subsurfaceimagedrop")) {
+	if (mediaDive && event->mimeData()->hasFormat("application/x-subsurfaceimagedrop")) {
 		if (event->source() == this) {
 			event->setDropAction(Qt::MoveAction);
 			event->accept();
@@ -1440,7 +1458,7 @@ void ProfileWidget2::dragEnterEvent(QDragEnterEvent *event)
 
 void ProfileWidget2::dragMoveEvent(QDragMoveEvent *event)
 {
-	if (event->mimeData()->hasFormat("application/x-subsurfaceimagedrop")) {
+	if (mediaDive && event->mimeData()->hasFormat("application/x-subsurfaceimagedrop")) {
 		if (event->source() == this) {
 			event->setDropAction(Qt::MoveAction);
 			event->accept();

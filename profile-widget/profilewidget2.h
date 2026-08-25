@@ -45,6 +45,7 @@ public:
 		static constexpr int None = 0;
 		static constexpr int Instant = 1 << 0;
 		static constexpr int DontRecalculatePlotInfo = 1 << 1;
+		static constexpr int DontRecreatePictures = 1 << 2;
 	};
 
 	// Pass null as plannerModel if no support for planning required
@@ -54,7 +55,7 @@ public:
 	void plotDive(const struct dive *d, int dc, int flags = RenderFlags::None);
 	void setProfileState(const struct dive *d, int dc);
 	void setPlanState(const struct dive *d, int dc);
-	void setEditState(const struct dive *d, int dc);
+	void setEditState(const struct dive *d, struct dive *mediaDive, int dc);
 	bool isPlanner() const;
 	void clear();
 #if defined(SUBSURFACE_DESKTOP)
@@ -111,6 +112,7 @@ private:
 	void dragMoveEvent(QDragMoveEvent *event) override;
 
 	void replot();
+	void replotPreservePictures();
 	void diveComputerEdited(dive &dive, divecomputer &dc);
 	void setZoom(int level);
 	void addGasSwitch(int tank, int seconds);
@@ -120,7 +122,7 @@ private:
 	void setupItemOnScene();
 	struct plot_data *getEntryFromPos(QPointF pos);
 	void clearPictures();
-	void plotPicturesInternal(const struct dive *d, bool synchronous);
+	void plotPicturesInternal(bool synchronous);
 	void updateThumbnails();
 	void addDivemodeSwitch(int seconds, int divemode);
 	void addBookmark(int seconds);
@@ -144,6 +146,8 @@ private:
 	ToolTipItem *toolTipItem;
 #endif
 	const struct dive *d;
+	// AI-generated (Claude)
+	struct dive *mediaDive; // Original dive that owns media while d may be an edit copy.
 	int dc;
 	bool empty; // No dive shown.
 	bool panning; // Currently panning.
